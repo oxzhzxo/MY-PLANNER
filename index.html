@@ -126,7 +126,19 @@ document.addEventListener('change',e=>{
   if(a==='search'){query=el.value.trim();render()}
   if(a==='import'&&el.files[0])el.files[0].text().then(x=>{try{const d=JSON.parse(x);if(!Array.isArray(d.tasks)||!Array.isArray(d.notes))throw 0;if(confirm('导入会覆盖现在的数据，继续吗？')){S=d;save();render()}}catch(e){alert('这不是有效的备份文件')}});
 });
+function importLink(){
+  if(!location.hash.startsWith('#add='))return;
+  try{
+    const have=new Set(S.tasks.map(t=>t.id));
+    const list=JSON.parse(decodeURIComponent(location.hash.slice(5))).filter(x=>Number.isFinite(x.id)&&!have.has(x.id)&&/^\d{4}-\d\d-\d\d$/.test(x.date)).map(x=>({id:x.id,title:String(x.title),cat:Object.hasOwn(CATS,x.cat)?x.cat:'生活',pri:[1,2,3].includes(x.pri)?x.pri:2,min:+x.min||30,time:/^\d\d:\d\d$/.test(x.time)?x.time:'',date:x.date,done:false,reason:''}));
+    if(!list.length)alert('没有新的日程');
+    else if(confirm('添加 '+list.length+' 条日程吗？\n'+list.map(x=>x.date+' '+x.title).join('\n'))){S.tasks.push(...list);save();render()}
+  }catch(e){alert('链接里的日程无法读取')}
+  location.hash='';
+}
+addEventListener('hashchange',importLink);
 render();
+importLink();
 </script>
 </body>
 </html>
