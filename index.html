@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>我的手帐日程</title>
+<style>
+:root{color-scheme:light;--bg:#eef3f1;--card:#fff;--ink:#1d2b2a;--sub:#60716f;--line:#cfdcd8;--main:#176b5b;--on:#fff}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101a19;--card:#192624;--ink:#e6efed;--sub:#9db0ac;--line:#314542;--main:#6fd0b8;--on:#08211b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+main,nav{max-width:720px;margin:auto;padding:12px}
+nav{display:flex;gap:6px;flex-wrap:wrap}
+button,input,select,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 10px;max-width:100%}
+button{cursor:pointer}
+button.on,button.go{background:var(--main);color:var(--on);border-color:var(--main)}
+textarea{width:100%;min-height:70px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.grow{flex:1;min-width:140px}
+.sub{color:var(--sub);font-size:14px}
+.done .t{text-decoration:line-through;color:var(--sub)}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--main)}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+.cal button{min-height:62px;padding:2px;vertical-align:top}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin:1px}
+h2{margin:8px 0;font-size:20px}
+</style>
+</head>
+<body>
+<nav id="nav"></nav>
+<main id="app"></main>
+<script>
+const CATS={学习:'#4677d8',工作:'#e0702f',求职:'#8a57c9',健康:'#2f9e63',生活:'#d6497a',读书:'#c59a16'};
+const FIX={'时间不够':'预计用时多留 50%，并排到一天最前面。','太难了':'先拆成 3 个小步骤，只要求完成第一步。','拖延':'只做 5 分钟就算开始；手机放到另一个房间。','忘记了':'设手机闹钟，早上先看一遍今日列表。','太累了':'放到精力最好的时段，缩短为 25 分钟。','突发事情':'每天留 1 小时空档，重要任务提前做。'};
+const KEY='myPlanner1';
+let S={tasks:[],notes:[]};
+try{S=Object.assign(S,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert('保存失败，请检查浏览器设置')}};
+const day=(n=0)=>{const d=new Date();d.setDate(d.getDate()+n);return fmt(d)};
+const fmt=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const $=id=>document.getElementById(id);
+let page='今日',month=new Date(),sel=day(),query='',left=1500,timer=null;
+
+const sorted=list=>list.slice().sort((a,b)=>(a.ord??999)-(b.ord??999)||b.pri-a.pri||(a.time||'99').localeCompare(b.time||'99'));
+function advice(t){
+  const a=[];
+  if(t.pri==3)a.push('精力最好时先做');
+  if(t.min>50)a.push('分成 '+Math.ceil(t.min/25)+' 个番茄钟');else if(t.min<=10)a.push('很短，马上做掉');else a.push('专注 '+t.min+' 分钟，关掉通知');
+  a.push({学习:'做完后合上资料复述一遍',工作:'先写清楚完成标准',求职:'先改最关键的一段，再润色',健康:'提前准备好用品',生活:'和同类杂事一起处理',读书:'读完写 3 句笔记'}[t.cat]);
+  return a.join('；');
+}
+function history(t){
+  const r=S.tasks.filter(x=>x.id!==t.id&&x.reason&&(x.title===t.title||x.cat===t.cat)).slice(-1)[0];
+  return r?'<div class="sub">上次“'+esc(r.title)+'”未完成：'+esc(r.reason)+'。改善：'+esc(FIX[r.reason]||'缩小目标，定一个开始时间。')+'</div>':'';
+}
+function item(t,i,full){
+  return '<div class="box '+(t.done?'done':'')+'" style="border-left:6px solid '+CATS[t.cat]+'"><div class="row"><input type="checkbox" data-a="check" data-id="'+t.id+'" '+(t.done?'checked':'')+' aria-label="完成"><div class="grow"><b class="t">'+(i+1)+'. '+esc(t.title)+'</b><div class="sub">'+t.cat+'，重要度'+['','低','中','高'][t.pri]+'，'+t.min+' 分钟'+(t.time?'，截止 '+t.time:'')+'，'+t.date+'</div></div>'+
+  (full?'<button data-a="up" data-id="'+t.id+'">↑</button><button data-a="down" data-id="'+t.id+'">↓</button><button data-a="edit" data-id="'+t.id+'">改</button><button data-a="del" data-id="'+t.id+'">删</button>':'')+'</div>'+
+  (full&&!t.done?'<div class="sub">建议：'+advice(t)+'</div>'+history(t)+reasonBox(t):'')+'</div>';
+}
+const reasonBox=t=>'<input class="grow" style="width:100%" list="reasons" data-a="reason" data-id="'+t.id+'" value="'+esc(t.reason)+'" placeholder="没完成的原因（可选择或自己写）">';
+
+const views={
+今日(){
+  const list=sorted(S.tasks.filter(t=>t.date===day()));
+  const old=S.tasks.filter(t=>t.date<day()&&!t.done&&!t.reason&&!t.moved);
+  return '<div class="box"><div class="row"><input class="grow" id="title" placeholder="新日程"><select id="cat">'+Object.keys(CATS).map(c=>'<option>'+c+'</option>').join('')+'</select><select id="pri"><option value="3">高</option><option value="2" selected>中</option><option value="1">低</option></select><input type="number" id="min" value="30" min="5" step="5" style="width:80px" aria-label="预计分钟">分钟<input type="time" id="time" aria-label="截止时间"><button class="go" data-a="add">添加日程</button></div></div>'+
+  '<h2>今日顺位</h2>'+(list.map((t,i)=>item(t,i,true)).join('')||'<p class="sub">今天还没有日程，在上面添加第一项。</p>')+
+  (list.some(t=>!t.done)?'<button data-a="tomorrow">未完成的移到明天</button>':'')+
+  (old.length?'<h2>过去未完成（请写原因）</h2>'+old.map((t,i)=>item(t,i,true)).join(''):'');
+},
+总CHECK(){
+  const list=sorted(S.tasks.filter(t=>t.date===day())),n=list.filter(t=>t.done).length;
+  const m=Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
+  return '<h2>今天完成 '+n+' / '+list.length+'（'+(list.length?Math.round(n/list.length*100):0)+'%）</h2>'+list.map((t,i)=>item(t,i)).join('')+
+  '<div class="box row"><b>番茄钟 <span id="clock">'+m+'</span></b><button data-a="start">开始 / 暂停</button><button data-a="reset">重置</button></div>';
+},
+日历(){
+  const y=month.getFullYear(),m=month.getMonth();
+  let h='<div class="row"><button data-a="prev">上个月</button><b>'+y+'年'+(m+1)+'月</b><button data-a="next">下个月</button></div><div class="cal box">'+[...'日一二三四五六'].map(x=>'<b>'+x+'</b>').join('')+'<span></span>'.repeat(new Date(y,m,1).getDay());
+  for(let d=1;d<=new Date(y,m+1,0).getDate();d++){
+    const k=fmt(new Date(y,m,d));
+    h+='<button data-a="pick" data-id="'+k+'" class="'+(k===sel?'on':'')+'">'+d+'<br>'+S.tasks.filter(t=>t.date===k&&t.done).map(t=>'<span class="dot" style="background:'+CATS[t.cat]+'" title="'+esc(t.title)+'"></span>').join('')+'</button>';
+  }
+  return h+'</div><div class="sub">'+Object.entries(CATS).map(([n,c])=>'<span class="dot" style="background:'+c+'"></span>'+n).join(' ')+'</div><h2>'+sel+'</h2>'+(sorted(S.tasks.filter(t=>t.date===sel)).map((t,i)=>item(t,i)).join('')||'<p class="sub">这一天没有记录。</p>');
+},
+读书笔记(){
+  return '<div class="box"><div class="row"><input class="grow" id="book" placeholder="书名"><input id="pg" placeholder="页码" style="width:90px"></div><textarea id="quote" placeholder="摘录"></textarea><textarea id="think" placeholder="我的想法"></textarea><textarea id="act" placeholder="行动计划"></textarea><button class="go" data-a="note">保存笔记</button></div><input id="search" data-a="search" style="width:100%" placeholder="搜索后按回车" value="'+esc(query)+'">'+
+  S.notes.filter(n=>Object.values(n).join(' ').includes(query)).reverse().map(n=>'<div class="box"><b>《'+esc(n.book)+'》</b> <span class="sub">'+n.date+(n.pg?'，第 '+esc(n.pg)+' 页':'')+'</span>'+[['摘录',n.quote],['想法',n.think],['行动',n.act]].filter(x=>x[1]).map(x=>'<div style="white-space:pre-wrap">'+x[0]+'：'+esc(x[1])+'</div>').join('')+'<button data-a="delnote" data-id="'+n.id+'">删除</button></div>').join('');
+},
+回顾(){
+  const w=S.tasks.filter(t=>t.date>day(-7)&&t.date<=day()),count={};
+  S.tasks.forEach(t=>{if(t.reason)count[t.reason]=(count[t.reason]||0)+1});
+  return '<h2>最近 7 天：完成 '+w.filter(t=>t.done).length+' / '+w.length+'</h2><h2>常见原因和改善方案</h2>'+(Object.entries(count).sort((a,b)=>b[1]-a[1]).map(([r,n])=>'<div class="box"><b>'+esc(r)+'（'+n+' 次）</b><div class="sub">'+esc(FIX[r]||'缩小目标，定一个开始时间。')+'</div></div>').join('')||'<p class="sub">还没有记录原因。</p>')+
+  '<h2>备份</h2><div class="row"><button data-a="export">导出备份</button><label>导入备份 <input type="file" data-a="import" accept=".json"></label></div>';
+}};
+
+function render(){
+  $('nav').innerHTML=Object.keys(views).map(p=>'<button data-a="page" data-id="'+p+'" class="'+(p===page?'on':'')+'">'+p+'</button>').join('');
+  $('app').innerHTML=views[page]()+'<datalist id="reasons">'+Object.keys(FIX).map(r=>'<option value="'+r+'">').join('')+'</datalist>';
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const a=b.dataset.a,id=b.dataset.id,t=S.tasks.find(x=>x.id==id);
+  if(a==='page')page=id;
+  if(a==='add'){const v=$('title').value.trim();if(!v)return $('title').focus();S.tasks.push({id:Date.now(),title:v,cat:$('cat').value,pri:+$('pri').value,min:+$('min').value||30,time:$('time').value,date:day(),done:false,reason:''})}
+  if(a==='del'&&confirm('删除这个日程吗？'))S.tasks=S.tasks.filter(x=>x!==t);
+  if(a==='edit'){const v=prompt('修改标题',t.title);if(v&&v.trim())t.title=v.trim();const p=prompt('重要度：3高 2中 1低',t.pri);if(['1','2','3'].includes(p))t.pri=+p}
+  if(a==='up'||a==='down'){const l=sorted(S.tasks.filter(x=>x.date===t.date)),i=l.indexOf(t),j=i+(a==='up'?-1:1);if(l[j]){[l[i],l[j]]=[l[j],l[i]];l.forEach((x,k)=>x.ord=k)}}
+  if(a==='tomorrow')S.tasks.filter(x=>x.date===day()&&!x.done&&!x.moved).forEach(x=>{if(x.reason){x.moved=true;S.tasks.push({...x,id:Date.now()+Math.random(),date:day(1),reason:'',moved:false,ord:undefined})}else{x.date=day(1);delete x.ord}});
+  if(a==='prev'||a==='next')month=new Date(month.getFullYear(),month.getMonth()+(a==='next'?1:-1),1);
+  if(a==='pick')sel=id;
+  if(a==='note'){const v=$('book').value.trim();if(!v)return $('book').focus();S.notes.push({id:Date.now(),date:day(),book:v,pg:$('pg').value,quote:$('quote').value,think:$('think').value,act:$('act').value})}
+  if(a==='delnote'&&confirm('删除这条笔记吗？'))S.notes=S.notes.filter(x=>x.id!=id);
+  if(a==='start'){if(timer){clearInterval(timer);timer=null}else timer=setInterval(()=>{if(--left<=0){clearInterval(timer);timer=null;left=1500;alert('时间到，休息 5 分钟')}const c=$('clock');if(c)c.textContent=Math.floor(left/60)+':'+String(left%60).padStart(2,'0')},1000)}
+  if(a==='reset'){clearInterval(timer);timer=null;left=1500}
+  if(a==='export'){const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));l.download='planner-'+day()+'.json';l.click()}
+  save();render();
+});
+document.addEventListener('change',e=>{
+  const el=e.target,a=el.dataset.a,t=S.tasks.find(x=>x.id==el.dataset.id);
+  if(a==='check'){t.done=el.checked;save();render()}
+  if(a==='reason'){t.reason=el.value.trim();save()}
+  if(a==='search'){query=el.value.trim();render()}
+  if(a==='import'&&el.files[0])el.files[0].text().then(x=>{try{const d=JSON.parse(x);if(!Array.isArray(d.tasks)||!Array.isArray(d.notes))throw 0;if(confirm('导入会覆盖现在的数据，继续吗？')){S=d;save();render()}}catch(e){alert('这不是有效的备份文件')}});
+});
+render();
+</script>
+</body>
+</html>
